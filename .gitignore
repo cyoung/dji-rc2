@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+dist/
+.DS_Store
+# files pulled from the controller
+/downloads/
+/backups/
+# local mission labels (contains mission IDs)
+/rc2.json
