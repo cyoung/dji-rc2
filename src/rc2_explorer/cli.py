@@ -136,8 +136,18 @@ def cmd_clone(mtp, args):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(prog="rc2", description=__doc__)
     parser.add_argument("--config", type=Path, default=config.DEFAULT_PATH,
-                        help="local mission-label file (default: rc2.json)")
-    sub = parser.add_subparsers(required=True)
+                        help="local configuration file (default: rc2.json)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("terrain", help="check and correct waypoint heights without USB")
+    p.add_argument("plans", type=Path, nargs="+", metavar="KMZ")
+    p.add_argument("--takeoff", type=float, nargs=2, metavar=("LAT", "LON"))
+    p.add_argument("--agl", type=float, help="override original AGL targets in metres")
+    p.add_argument("--tolerance", type=float, help="maximum modeled error in metres (default 3)")
+    p.add_argument("--dem", type=Path, help="local elevation GeoTIFF in metres")
+    p.add_argument("--output-dir", type=Path, help="default: corrected/ beside each input")
+    p.add_argument("--report", action="store_true", help="save CSV and interactive HTML")
+    p.add_argument("--write", action="store_true", help="save corrected KMZ and reports")
 
     p = sub.add_parser("missions", help="list waypoint missions saved in DJI Fly")
     p.set_defaults(run=cmd_missions)
@@ -181,13 +191,18 @@ def parse_args(argv=None):
     p.set_defaults(run=cmd_pull)
 
     args = parser.parse_args(argv)
-    if args.run is cmd_pull and not args.path.strip("/"):
+    if args.command == "pull" and not args.path.strip("/"):
         parser.error("pull needs a path that starts with a storage name")
     return args
 
 
 def main():
     args = parse_args()
+    if args.command == "terrain":
+        from .terrain import run
+
+        sys.exit(run(args))
+
     from .usb_transport import USBTransport
 
     try:

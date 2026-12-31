@@ -7,5 +7,8 @@ dist/
 # files pulled from the controller
 /downloads/
 /backups/
-# local mission labels (contains mission IDs)
+# local mission labels, launch settings and site data
 /rc2.json
+/.terrain-cache/
+/plans/
+/terrain-study/
