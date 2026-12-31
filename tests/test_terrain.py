@@ -231,6 +231,32 @@ def test_approach_intersection(tmp_path):
     assert not (tmp_path / "corrected/plan.kmz").exists()
 
 
+def test_level_approach_uses_peak_and_takeoff_datum(tmp_path):
+    from rc2_explorer.planner import approach_preview
+
+    heights = [100] * 22
+    heights[4:7] = [112.04] * 3
+    p = analyze_dem(tmp_path, heights, agl=40)
+    a = p.transit
+    assert a.required == 52.1
+    assert a.clearance == pytest.approx(27.96, abs=.001)
+    assert 40 < a.peak_distance < 70
+    view = approach_preview(p, {"max_height_m": 50})
+    assert view["overLimit"]
+    assert max(row[1] for row in view["chart"]) == a.rise
+    assert view["chart"][0][2] == 40
+    p.approach = [(0, p.launch)]
+    assert approach_preview(p, {}) is None
+    assert "No horizontal transit" in p.transit.brief()
+
+
+def test_downhill_approach_includes_launch(tmp_path):
+    p = analyze_dem(tmp_path, list(range(122, 100, -1)))
+    assert p.transit.required == 50
+    assert p.transit.peak_distance == 0
+    assert p.transit.clearance == 40
+
+
 def test_report_then_write_and_reject_overwrite(tmp_path):
     args = command(tmp_path) + ["--agl", "42", "--tolerance", "1"]
     output = tmp_path / "corrected/plan.kmz"

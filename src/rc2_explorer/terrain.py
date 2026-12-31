@@ -34,7 +34,10 @@ def options(args):
         raise ValueError("AGL must be positive and finite")
     source = settings.get("elevation_source", "copernicus")
     local = args.dem or (None if source == "copernicus" else Path(source))
-    limits = settings.get("limits", {})
+    return takeoff, tolerance, local, validate_limits(settings.get("limits", {}))
+
+
+def validate_limits(limits):
     for key, value in limits.items():
         if key not in LIMITS or type(value) not in (int, float) or not math.isfinite(value):
             raise ValueError(f"Invalid terrain limit {key}")
@@ -42,14 +45,12 @@ def options(args):
             raise ValueError("max_waypoints must be an integer of at least 2")
         if key not in ("min_height_m", "max_height_m") and value < 0:
             raise ValueError(f"Negative limit {key}")
-    return takeoff, tolerance, local, limits
+    return limits
 
 
 def review(mission, profile, dem, limits):
     p = profile
-    approach = [z for _, z in p.approach]
-    high = max(approach)
-    clearance = p.launch + p.route[0].corrected - high
+    transit = p.transit
     old = [p.launch + s.before - s.elevation for s in p.survey]
     new = [p.agl(s) for s in p.survey]
     metrics = p.metrics(mission.points)
@@ -59,8 +60,7 @@ def review(mission, profile, dem, limits):
     summary = [
         f"{dem.source} · {dx:.2f} × {dy:.2f} m grid at launch · acquisition {dates}",
         f"Launch {lat:.7f}, {lon:.7f} · elevation {p.launch:.2f} m",
-        f"Approach {p.approach[-1][0]:.0f} m · terrain {min(approach):.2f}–{high:.2f} m · "
-        f"minimum modeled clearance {clearance:.2f} m at constant first waypoint altitude",
+        transit.brief(),
         f"Survey {p.survey[-1].distance:.0f} m · {len(mission.points)} → {len(p.route)} waypoints",
         f"Modeled AGL {min(old):.2f}–{max(old):.2f} m → {min(new):.2f}–{max(new):.2f} m · "
         f"max sampled error {p.max_error:.3f} m (±{p.tolerance:g} m target tolerance)",
@@ -84,12 +84,14 @@ def review(mission, profile, dem, limits):
         warnings.append("Curved flight enabled. DJI Fly may depart from the modeled lines.")
     if missing := sorted(LIMITS - limits.keys()):
         warnings.append("Aircraft limits unchecked — " + ", ".join(missing))
-    if clearance < p.route[0].target - p.tolerance:
+    if transit.clearance < transit.target - p.tolerance:
         warnings.append("Modeled approach clearance falls below the survey target band.")
+    if transit.distance and transit.required > limits.get("max_height_m", math.inf):
+        warnings.append("Level approach at target AGL would exceed the configured height limit.")
     errors = []
     if p.max_error > p.tolerance or min(new) <= 0:
         errors.append("Survey fails the requested tolerance or crosses the modeled surface")
-    if clearance <= 0:
+    if transit.clearance <= 0:
         errors.append("Constant-altitude approach intersects the modeled surface")
     for key, limit in limits.items():
         actual = metrics[key]

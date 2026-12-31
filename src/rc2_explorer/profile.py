@@ -55,6 +55,38 @@ def along(start, end, step):
         yield distance * t, t, xy
 
 
+@dataclass(frozen=True)
+class Approach:
+    """Level transit after climbing vertically at the takeoff point."""
+
+    distance: float
+    peak_distance: float
+    rise: float
+    target: float
+    waypoint_height: float
+
+    @property
+    def required(self):
+        # Round upward for display, without adding a tenth for numeric noise.
+        return math.ceil(round(self.rise + self.target, 8) * 10) / 10
+
+    @property
+    def clearance(self):
+        return self.waypoint_height - self.rise
+
+    def brief(self):
+        if self.distance == 0:
+            return "Approach · Waypoint 0 is at takeoff. No horizontal transit."
+        return (
+            f"Approach {self.distance:.0f} m · {self.required:.1f} m above takeoff "
+            f"to maintain at least {self.target:g} m modeled AGL in level flight. "
+            f"Highest terrain {self.rise:+.2f} m relative to launch at {self.peak_distance:.1f} m. "
+            f"Flying level at waypoint 0 height ({self.waypoint_height:.2f} m) "
+            f"gives {self.clearance:.2f} m minimum modeled clearance. "
+            "Approach height is not programmed into the KMZ."
+        )
+
+
 @dataclass
 class Profile:
     takeoff: tuple[float, float]
@@ -67,6 +99,13 @@ class Profile:
     @property
     def launch(self):
         return self.approach[0][1]
+
+    @property
+    def transit(self):
+        distance, high = max(self.approach, key=lambda point: point[1])
+        first = self.route[0]
+        return Approach(self.approach[-1][0], distance, high - self.launch,
+                        first.target, first.corrected)
 
     def agl(self, point):
         return self.launch + point.corrected - point.elevation

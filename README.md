@@ -1,7 +1,7 @@
 # rc2-explorer
 
-Loads waypoint flight plans (`.kmz`) onto a DJI RC 2 controller over USB, and
-browses its storage.
+Draw survey routes, correct waypoint heights for terrain, and load flight
+plans (`.kmz`) onto a DJI RC 2 over USB. Planning works without a controller.
 
 The RC 2 shares its storage over MTP, so it never appears in `/Volumes`. This is
 a small MTP client built on `pyusb`, developed and tested on macOS.
@@ -11,8 +11,67 @@ a small MTP client built on `pyusb`, developed and tested on macOS.
     brew install libusb uv
     uv sync
 
-Connect the RC 2 by USB, turn it on and let it boot fully. Then check the
-connection:
+## Plan a survey on the map
+
+    uv run rc2 planner
+    uv run rc2 --config plans/site-a/site.json planner
+
+The first command opens the planner at <http://127.0.0.1:8765/> using
+`rc2.json` when present. The second selects a site configuration instead.
+Use `--port` to change the port or `--no-browser` to open the link manually.
+Press Ctrl+C in the terminal to stop the server.
+
+1. Check the takeoff pin. Drag it, click **Place pin**, or enter WGS84
+   latitude and longitude. The planner uses this location as the height
+   reference and picks the nearest of four possible sweep entries.
+2. Select **Draw boundary**, click the polygon corners, and click the first
+   point or **Finish**. Use **Edit** to drag vertices, drag midpoints to add
+   corners or right-click a corner to delete it. **Fit** includes takeoff.
+3. Adjust AGL, gimbal pitch (−90° points down), speed, pass spacing, bearing
+   (clockwise from north) and terrain tolerance. The defaults are 50 m,
+   −90°, 1.5 m/s, 11 m, 90° and ±3 m. Spacing is independent of AGL and camera
+   footprint. Verify image overlap for your camera and capture interval.
+4. Choose Copernicus or a single-band elevation GeoTIFF covering takeoff,
+   approach and survey. The map recalculates automatically. Orange points
+   are added for terrain. Zoom in for waypoint numbers or hover over markers
+   and the survey profile. Review **Flight checks** and the estimated travel
+   time, which excludes turns, climb to the start altitude and return.
+   **View approach** compares level flight at waypoint 0 height with the
+   level needed for the requested AGL from takeoff to the survey. The
+   highlighted height combines target AGL and the highest sampled terrain
+   rise above takeoff, rounded up to 0.1 m. It assumes a vertical climb at
+   launch and a straight transit. It does not program that climb or transit
+   into the KMZ or account for unmapped obstacles.
+5. **Save GeoJSON** keeps the boundary, takeoff and settings editable.
+   Reopen it with **Open project**. Reselect any uploaded GeoTIFF after
+   reopening. **CSV** lists the final waypoints. **Export KMZ** opens the
+   mission review before downloading the corrected file. You can use that
+   file directly with `rc2 load` after checking it.
+
+The generator matches the sample's DJI Fly WPML 1.0.2 aircraft identifiers
+68/0. It leaves camera capture manual, uses no action on completion, and
+specifies hover on signal loss. Confirm compatibility, mission actions,
+aircraft limits and the actual flight path in DJI Fly. The planned straight
+passes and connectors stay within a single simple polygon. DJI's curved turns
+can extend beyond it. The boundary does not constrain approach or return.
+Configured terrain limits apply as described below. No aircraft-specific
+height or waypoint limits are assumed when those settings are absent.
+
+Leaflet and Geoman are bundled locally. The browser requests street tiles
+from OpenStreetMap. To enable satellite imagery, create a Git-ignored `.env`
+in the directory where you run `uv run rc2 planner` and add this line:
+
+    MAPTILER_KEY=your-browser-key
+
+Restart the planner after changing the file. An exported `MAPTILER_KEY`
+takes precedence. Use a browser key permitted for the local origin.
+Map providers receive requests for the area in view. GeoTIFFs selected in
+the browser are copied to a temporary directory on your computer until
+the server stops. A configured `terrain.elevation_source` path avoids the copy.
+
+## Connect the controller
+
+Connect the RC 2 by USB, turn it on and let it boot fully. Then check the connection:
 
     uv run rc2 info
 
@@ -158,6 +217,7 @@ DJI Fly, name it with `rc2 name`, and load the backup into that.
 | `rc2 info` | Device details and free space |
 | `rc2 missions` | List saved missions with their local names |
 | `rc2 name <mission> <name>` | Name a mission locally |
+| `rc2 planner` | Draw a survey, preview terrain corrections and export a KMZ |
 | `rc2 terrain <kmz> …` | Analyze terrain and optionally export corrected plans locally |
 | `rc2 load <kmz> --mission <mission>` | Replace a mission with your plan |
 | `rc2 ls [path]` | List a folder |
@@ -184,6 +244,11 @@ This interrupts any photo import in progress.
 ## Development
 
     uv run pytest    # uses a simulated device, no hardware needed
+    RC2_BROWSER_TEST=1 uv run pytest    # includes the headless Google Chrome test
+
+The planner serves static assets from `src/rc2_explorer/web`. The vendor
+directory includes Leaflet 1.9.4 and Leaflet-Geoman Free 2.18.3 with their
+licenses. No JavaScript package manager or build step is needed.
 
 - `src/rc2_explorer/mtp.py`: MTP protocol, independent of USB
 - `src/rc2_explorer/usb_transport.py`: device discovery and USB transfers

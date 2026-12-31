@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RC2 · Survey planner</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="vendor/leaflet.css" />
+    <link rel="stylesheet" href="vendor/leaflet-geoman.css" />
+    <link rel="stylesheet" href="planner.css" />
+    <script defer src="vendor/leaflet.js"></script>
+    <script defer src="vendor/leaflet-geoman.min.js"></script>
+    <script defer src="planner.js"></script>
+  </head>
+  <body>
+    <header>
+      <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#68e0bd" />
+        <path d="M9 10h17v5H10v6h16v5H10" stroke="#123333" stroke-width="2.5" fill="none" />
+        <circle cx="10" cy="26" r="3" fill="#123333" />
+      </svg>
+      <strong>RC2</strong>
+      <h1>Survey planner</h1>
+      <button id="open">Open project</button
+      ><input id="project" hidden type="file" accept=".geojson,.json" />
+      <button id="save" disabled>Save GeoJSON</button>
+      <button id="export" disabled>Export KMZ <span>↓</span></button>
+    </header>
+    <main>
+      <aside>
+        <section>
+          <h2>Takeoff <button id="pin">Place pin</button></h2>
+          <div class="pair">
+            <label
+              >Latitude<input
+                type="number"
+                step="any"
+                id="lat"
+                min="-85"
+                max="85"
+                placeholder="Latitude"
+            /></label>
+            <label
+              >Longitude<input
+                type="number"
+                step="any"
+                id="lon"
+                min="-180"
+                max="179.999999999"
+                placeholder="Longitude"
+            /></label>
+          </div>
+          <small id="pinNote">Click the map or enter coordinates.</small>
+        </section>
+        <section id="flight">
+          <h2>Flight settings</h2>
+          <div id="primary"></div>
+          <details open>
+            <summary>Passes &amp; terrain</summary>
+            <div id="advanced" class="pair"></div>
+            <label
+              >Elevation source<select id="source">
+                <option value="copernicus">Copernicus GLO-30</option>
+                <option value="upload">Custom GeoTIFF…</option>
+              </select></label
+            >
+            <div id="fileArea" hidden>
+              <input type="file" id="dem" accept=".tif,.tiff" /><small id="fileNote"></small>
+            </div>
+            <label class="compact"
+              >AGL tolerance
+              <span class="box"
+                ><input
+                  type="number"
+                  id="tolerance"
+                  min="0.000001"
+                  step="any"
+                  required
+                  value="3"
+                />m</span
+              ></label
+            >
+          </details>
+        </section>
+        <section>
+          <h2>Mission summary <button disabled id="csv">CSV ↓</button></h2>
+          <p id="status" role="status">Draw a boundary to plan your first pass.</p>
+          <dl id="metrics"></dl>
+          <details id="checks" hidden>
+            <summary>Flight checks</summary>
+            <div id="notes"></div>
+          </details>
+        </section>
+      </aside>
+      <div id="stage">
+        <div id="workspace">
+          <div id="map" aria-label="Survey map"></div>
+          <nav aria-label="Map controls">
+            <button id="draw" class="accent">Draw boundary</button>
+            <button id="finish" hidden>Finish</button><button id="edit" disabled>Edit</button
+            ><button id="undo" disabled>Undo</button><button id="clear" disabled>Clear</button>
+            <button id="fit" title="Fit route and takeoff">Fit</button>
+          </nav>
+          <select id="basemap" aria-label="Basemap">
+            <option value="street">Street map</option>
+            <option value="satellite">Satellite</option>
+          </select>
+          <div id="tip" hidden></div>
+          <div id="legend" hidden><i></i>Survey <i></i>Approach <b></b>Terrain point</div>
+        </div>
+        <section id="profile" hidden>
+          <div id="approachCard" class="approachCard" role="status" hidden></div>
+          <div class="chartTitle">
+            <h2 id="profileTitle">Survey profile</h2>
+            <span id="flightLabel">Flight</span><span>Surface</span><span id="targetLabel">Target AGL</span><output id="readout"></output>
+          </div>
+          <svg
+            id="plot"
+            viewBox="0 0 900 116"
+            preserveAspectRatio="none"
+            aria-label="Elevation in metres by survey distance"
+          ></svg>
+        </section>
+      </div>
+    </main>
+    <dialog id="review">
+      <h2>Review DJI Fly mission</h2>
+      <div id="reviewApproach" class="approachCard" hidden></div>
+      <p>Aircraft profile 68/0 · Manual capture · No action at finish · Hover on signal loss</p>
+      <div id="reviewText"></div>
+      <label>Mission name<input id="name" value="survey" maxlength="80" /></label>
+      <footer>
+        <button id="back">Back</button><button id="download" class="accent">Download KMZ</button>
+      </footer>
+    </dialog>
+  </body>
+</html>

@@ -139,6 +139,10 @@ def parse_args(argv=None):
                         help="local configuration file (default: rc2.json)")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    p = sub.add_parser("planner", help="open the local polygon flight planner")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--no-browser", action="store_true", help="only print the local URL")
+
     p = sub.add_parser("terrain", help="check and correct waypoint heights without USB")
     p.add_argument("plans", type=Path, nargs="+", metavar="KMZ")
     p.add_argument("--takeoff", type=float, nargs=2, metavar=("LAT", "LON"))
@@ -198,6 +202,10 @@ def parse_args(argv=None):
 
 def main():
     args = parse_args()
+    if args.command == "planner":
+        from .planner import serve
+
+        return serve(args)
     if args.command == "terrain":
         from .terrain import run
 

@@ -137,7 +137,9 @@ def html_report(name, p, summary, warnings, errors):
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{title} · Terrain</title><style>{STYLE}</style><body>'
             f'<header>RC2 &nbsp; / &nbsp; {status.upper()}</header><h1>{title}</h1><section>']
-    body.extend(f"<p>{escape(line)}</p>" for line in summary)
+    brief = p.transit.brief()
+    body.append(f"<aside><strong>{escape(brief)}</strong></aside>")
+    body.extend(f"<p>{escape(line)}</p>" for line in summary if line != brief)
     body.append('</section><aside>')
     body.extend(f"<p>{escape(line)}</p>" for line in errors + warnings)
     body.extend(['</aside><p><b style="color:#85603f">━ Surface</b> &nbsp; '

@@ -6,17 +6,26 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "affine>=3",
+    "fastapi>=0.170.8",
     "numpy>=2",
     "pyproj>=3.7",
+    "python-dotenv>=1.2.5",
+    "python-multipart>=0.0.37",
     "pyusb>=1.3.1",
     "rasterio>=1.4",
+    "shapely>=2.2.0",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
 rc2 = "rc2_explorer.cli:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "httpx2>=2.18.4",
+    "playwright>=1.66.1",
+    "pytest",
+]
 
 [build-system]
 requires = ["hatchling"]
