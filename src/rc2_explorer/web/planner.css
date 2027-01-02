@@ -503,3 +503,29 @@ footer {
 @media (min-width: 741px) and (max-height: 730px) {
   #profile { max-height: 45vh; overflow: auto; }
 }
+#flights,
+#reviewFlights {
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+#flightList {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 8px;
+}
+#flightList button {
+  border-left: 5px solid var(--flight-color);
+  padding: 8px 4px;
+  font-size: 12px;
+}
+#flightList button[aria-pressed="true"] {
+  border-color: var(--flight-color);
+  background: var(--sub);
+  color: var(--flight-color);
+}
+footer {
+  flex-wrap: wrap;
+}

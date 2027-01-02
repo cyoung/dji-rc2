@@ -27,8 +27,10 @@ Press Ctrl+C in the terminal to stop the server.
 2. Select **Draw boundary**, click the polygon corners, and click the first
    point or **Finish**. Use **Edit** to drag vertices, drag midpoints to add
    corners or right-click a corner to delete it. **Fit** includes takeoff.
-3. Adjust AGL, gimbal pitch (−90° points down), speed, pass spacing, bearing
-   (clockwise from north) and terrain tolerance. The defaults are 50 m,
+3. Under **Passes & terrain**, choose **East–West** (90°, default) or
+   **North–South** (0°), or enter a custom bearing clockwise from north.
+   Adjust AGL, gimbal pitch (−90° points down), speed, pass spacing, bearing
+   and terrain tolerance. The defaults are 50 m,
    −90°, 1.5 m/s, 11 m, 90° and ±3 m. Spacing is independent of AGL and camera
    footprint. Verify image overlap for your camera and capture interval.
 4. Choose Copernicus or a single-band elevation GeoTIFF covering takeoff,
@@ -44,9 +46,27 @@ Press Ctrl+C in the terminal to stop the server.
    into the KMZ or account for unmapped obstacles.
 5. **Save GeoJSON** keeps the boundary, takeoff and settings editable.
    Reopen it with **Open project**. Reselect any uploaded GeoTIFF after
-   reopening. **CSV** lists the final waypoints. **Export KMZ** opens the
-   mission review before downloading the corrected file. You can use that
-   file directly with `rc2 load` after checking it.
+   reopening. **CSV** lists the selected flight's final waypoints.
+   **Export KMZ** opens the mission review before downloading.
+
+### Split long surveys into flights
+
+**Max flight time** defaults to **35 minutes**, including for older projects.
+The planner adds each flight's straight approach from the same takeoff pin
+at 2.5 m/s to the time for its survey passes and connectors at survey speed.
+It compares the unrounded estimate to the limit. Allow additional time for
+climb, turns, return and battery reserve when choosing the limit.
+
+Surveys within the limit export as one KMZ. Longer surveys split in route
+order, keeping passes whole where possible and cutting long legs as needed.
+Each flight ends where the next survey segment begins. The planner checks
+terrain and configured limits separately for every flight. If any flight
+fails, resolve the reported issue before exporting.
+
+Choose a numbered flight in **Mission summary** to inspect its waypoints,
+approach, elevation profile and checks. In **Export KMZ**, select a flight
+to download it individually or choose **Download all (.zip)**. Extract the
+numbered KMZs and review each before using `rc2 load` in flight order.
 
 The generator matches the sample's DJI Fly WPML 1.0.2 aircraft identifiers
 68/0. It leaves camera capture manual, uses no action on completion, and

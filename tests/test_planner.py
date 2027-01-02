@@ -1,6 +1,7 @@
 import base64
 import csv
 import io
+import json
 import os
 import socket
 import threading
@@ -75,6 +76,8 @@ def test_lawnmower():
     assert grid.passes == 6
     assert grid.legs == [0, 2, 4, 6, 8, 10]
     assert [round(p.heading) for p in grid.points[::2]] == [90, -90] * 3
+    north_south = Plan(**PARAMS, bearing=0).survey()
+    assert [abs(round(north_south.points[i].heading)) for i in north_south.legs] == [0, 180] * 3
     other = Plan(**{**PARAMS, "takeoff": RECT[2]}).survey()
     assert grid.points[0].xy[1] < other.points[0].xy[1]
     assert other.points[0].heading == pytest.approx(-90, abs=0.01)
@@ -138,6 +141,74 @@ def test_corrected_exports_match_preview(site, tmp_path):
         )
 
 
+@pytest.mark.parametrize("settings, minutes", [({}, 35), ({"max_flight_minutes": 25}, 25)])
+def test_time_budget(site, tmp_path, settings, minutes):
+    with TestClient(create_app(site, tmp_path), base_url="http://localhost") as client:
+        plan = {**PARAMS, "speed": 0.3, **settings}
+        result = client.post("/api/plan", json=plan).json()
+        assert not result["errors"] and len(result["segments"]) > 1
+        assert all(s["kmz"] and s["duration"] <= minutes * 60 for s in result["segments"])
+
+
+def test_split_exports(site, tmp_path):
+    with TestClient(create_app(site, tmp_path), base_url="http://localhost") as client:
+        full = client.post("/api/plan", json=PARAMS).json()
+        assert Plan(**PARAMS).max_flight_minutes == 35
+        assert len(full["segments"]) == 1 and full["segments"][0]["kmz"] == full["kmz"]
+        plan = {**PARAMS, "max_flight_minutes": 2.5}
+        result = client.post("/api/plan", json=plan).json()
+        flights = result["segments"]
+        assert len(flights) == 3 and not result["errors"] and not result["kmz"]
+        assert result["duration"] == pytest.approx(sum(f["duration"] for f in flights))
+        assert result["duration"] > full["duration"]
+        assert result["distance"] == pytest.approx(full["distance"])
+        joined = flights[0]["points"] + [p for f in flights[1:] for p in f["points"][1:]]
+        assert joined == full["points"]
+        for a, b in zip(flights, flights[1:]):
+            assert a["route"][-1]["xy"] == b["route"][0]["xy"]
+            assert a["route"][-1]["height"] == b["route"][0]["height"]
+        bundle = {"name": "North Field", "files": [f["kmz"] for f in flights]}
+        archive = client.post("/api/archive", json=bundle)
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as z:
+            assert z.namelist() == [f"North Field - {i:02} of 03.kmz" for i in range(1, 4)]
+            for name, flight in zip(z.namelist(), flights):
+                assert flight["duration"] <= 150
+                assert flight["duration"] == pytest.approx(
+                    flight["approach"] / 2.5 + flight["distance"] / PARAMS["speed"]
+                )
+                assert flight["transit"]["chart"][-1][0] == flight["approach"]
+                assert len(list(csv.DictReader(io.StringIO(flight["csv"])))) == len(flight["route"])
+                assert z.read(name) == base64.b64decode(flight["kmz"])
+                with zipfile.ZipFile(io.BytesIO(z.read(name))) as kmz:
+                    assert kmz.comment == MARKER and not kmz.testzip()
+                    nodes = ET.fromstring(kmz.read(WAYLINES)).findall(".//Placemark", NS)
+                    assert len(nodes) == len(flight["route"])
+                    assert len(nodes[0].findall("w:actionGroup", NS)) == 2
+                    for i, pm in enumerate(nodes):
+                        assert int(pm.findtext("w:index", namespaces=NS)) == i
+                        height = float(pm.findtext("w:executeHeight", namespaces=NS))
+                        assert height == flight["route"][i]["height"]
+                        for group in pm.findall("w:actionGroup", NS):
+                            assert int(group.findtext("w:actionGroupEndIndex", namespaces=NS)) < len(nodes)
+        assert client.post("/api/archive", json={**bundle, "name": "../flight"}).status_code == 422
+
+
+def test_flight_limits(site, tmp_path):
+    plan = {**PARAMS, "max_flight_minutes": 2.5}
+    for limit in [13, 12]:
+        site["limits"] = {"max_waypoints": limit}
+        with TestClient(create_app(site, tmp_path), base_url="http://localhost") as client:
+            result = client.post("/api/plan", json=plan).json()
+            if limit == 13:
+                assert not result["errors"] and all(f["kmz"] for f in result["segments"])
+            else:
+                assert result["errors"][0].startswith("Flight 1: max_waypoints")
+                assert not result["segments"][-1]["errors"]
+                assert all(not f["kmz"] for f in result["segments"])
+            too_short = client.post("/api/plan", json={**plan, "max_flight_minutes": 0.001})
+            assert too_short.status_code == 422 and "Flight 1: approach" in too_short.json()["detail"]
+
+
 def test_reject_and_block(site, tmp_path):
     site["limits"] = {"max_waypoints": 5}
     with TestClient(create_app(site, tmp_path), base_url="http://localhost") as client:
@@ -146,6 +217,9 @@ def test_reject_and_block(site, tmp_path):
             {"boundary": RECT[:2]},
             {"spacing": 0},
             {"speed": -1},
+            {"max_flight_minutes": 0},
+            {"max_flight_minutes": -1},
+            {"max_flight_minutes": "nan"},
             {"pitch": 1},
             {"source": "/unknown"},
             {"takeoff": [3.1, 1.1]},
@@ -247,6 +321,57 @@ def test_browser(site, tmp_path):
             with page.expect_download() as dl:
                 page.click("#csv")
             assert "surface.tif" in dl.value.path().read_text()
+            # Open an older project, then split, review and export its flights.
+            legacy = json.loads(project.read_text())
+            legacy["features"][0]["geometry"]["coordinates"] = [[*RECT, RECT[0]]]
+            properties = legacy["features"][0]["properties"]
+            del properties["max_flight_minutes"]
+            properties.update(speed=2.3, spacing=20, agl=45, tolerance=1)
+            legacy["features"][1]["geometry"]["coordinates"] = PARAMS["takeoff"]
+            project.write_text(json.dumps(legacy))
+            page.fill("#max_flight_minutes", "0")
+            assert page.is_disabled("#export")
+            page.set_input_files("#project", project)
+            page.wait_for_selector("#export:enabled")
+            assert page.input_value("#max_flight_minutes") == "35"
+            east = page.get_by_role("button", name="East–West")
+            north = page.get_by_role("button", name="North–South")
+            assert east.get_attribute("aria-pressed") == "true"
+            north.click()
+            assert page.input_value("#bearing") == "0"
+            page.wait_for_selector("#export:enabled")
+            with page.expect_download() as dl:
+                page.click("#save")
+            north_project = tmp_path / "north.geojson"
+            dl.value.save_as(north_project)
+            page.fill("#bearing", "45")
+            assert page.locator("#directions .active").count() == 0
+            page.set_input_files("#project", north_project)
+            page.wait_for_selector("#export:enabled")
+            assert north.get_attribute("aria-pressed") == "true"
+            east.click()
+            assert page.input_value("#bearing") == "90"
+            page.fill("#max_flight_minutes", "2.5")
+            page.wait_for_selector("#flightList button")
+            assert "3 flights" in page.inner_text("#total")
+            page.locator("#flightList button").nth(1).click()
+            assert page.input_value("#reviewFlight") == "1"
+            with page.expect_download() as dl:
+                page.click("#save")
+            saved = json.loads(dl.value.path().read_text())
+            assert saved["features"][0]["properties"]["max_flight_minutes"] == 2.5
+            page.click("#export")
+            page.fill("#name", "North Field")
+            page.select_option("#reviewFlight", "2")
+            with page.expect_download() as single:
+                page.click("#download")
+            assert single.value.suggested_filename == "North Field - 03 of 03.kmz"
+            with page.expect_download() as bundle:
+                page.click("#downloadAll")
+            assert bundle.value.suggested_filename == "North Field.zip"
+            with zipfile.ZipFile(bundle.value.path()) as z:
+                assert len(z.namelist()) == 3
+                assert z.read(single.value.suggested_filename) == single.value.path().read_bytes()
             assert not errors
             browser.close()
         finally:

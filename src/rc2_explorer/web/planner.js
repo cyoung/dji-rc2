@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const latLng = ([lon, lat]) => [lat, lon];
 const xy = (p) => [p.lng, p.lat];
-const names = ["agl", "pitch", "speed", "spacing", "bearing", "tolerance"];
+const names = ["agl", "pitch", "speed", "spacing", "bearing", "tolerance", "max_flight_minutes"];
 const map = L.map("map", { zoomControl: false, doubleClickZoom: false, maxZoom: 22 }).setView(
   [20, 0],
   2,
@@ -27,6 +27,7 @@ let revision = 0,
   pending,
   timer,
   result,
+  selected = 0,
   uploadToken,
   uploadName,
   uploadVersion = 0;
@@ -67,6 +68,22 @@ $("advanced").innerHTML =
   `<label>Spacing (m)<input id="spacing" type="number" value="11" min="0.01" step="any" required></label>
 <label>Bearing (°)<input id="bearing" type="number" value="90" min="0" max="360" step="any" required></label>`;
 for (const id of names.slice(3)) $(id).oninput = refresh;
+const directions = document.querySelectorAll("#directions button");
+for (const button of directions) {
+  button.onclick = () => {
+    $("bearing").value = button.dataset.bearing;
+    refresh();
+  };
+}
+function syncDirection() {
+  const bearing = $("bearing").valueAsNumber;
+  for (const button of directions) {
+    const active = $("bearing").validity.valid && bearing % 180 === Number(button.dataset.bearing);
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+}
+syncDirection();
 function status(text, error = false) {
   $("status").textContent = text;
   $("status").classList.toggle("error", error);
@@ -300,7 +317,7 @@ function invalidate() {
   lines.clearLayers();
   focus.remove();
   for (const k of ["export", "csv", "save"]) $(k).disabled = true;
-  for (const k of ["profile", "legend", "checks"]) $(k).hidden = true;
+  for (const k of ["profile", "legend", "checks", "flights"]) $(k).hidden = true;
   $("metrics").replaceChildren();
   $("review").close();
 }
@@ -314,9 +331,12 @@ function inputs() {
 }
 function refresh() {
   invalidate();
+  syncDirection();
   buttons();
   if (!pin || !validPin()) return status("Place the takeoff pin or enter its coordinates.");
   if (!polygon) return status("Draw a boundary to generate survey passes.");
+  if (!(+$("max_flight_minutes").value > 0))
+    return status("Max flight time must be greater than zero.", true);
   if (names.some((k) => !$(k).checkValidity()))
     return status("Check the flight settings and tolerance.", true);
   $("save").disabled = false;
@@ -342,17 +362,53 @@ async function calculate(version) {
     const response = await api("plan", request);
     if (version !== revision) return;
     result = response;
-    renderSummary(result);
-    chart(result);
-    drawRoute(result);
+    renderFlights();
     $("csv").disabled = false;
-    $("export").disabled = !result.kmz;
+    $("export").disabled = result.errors.length > 0;
   } catch (e) {
     if (version === revision) status(e.message, true);
   }
 }
+const colors = ["#007862", "#893e9c", "#ad451d", "#2464a4", "#8b6110"];
+const flightColor = (index) => colors[index % colors.length];
+const currentFlight = () => result.segments[selected];
+function renderFlights() {
+  const multiple = result.segments.length > 1;
+  $("flights").hidden = $("reviewFlights").hidden = $("downloadAll").hidden = !multiple;
+  $("download").classList.toggle("accent", !multiple);
+  $("flightList").replaceChildren();
+  $("reviewFlight").replaceChildren();
+  if (multiple) {
+    const total = (result.duration / 60).toFixed(1);
+    $("total").textContent = `${result.segments.length} flights · ${total} min total travel`;
+    result.segments.forEach((flight, i) => {
+      const label = `Flight ${i + 1} · ${(flight.duration / 60).toFixed(1)} min`;
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.style.setProperty("--flight-color", flightColor(i));
+      button.onclick = () => selectFlight(i);
+      $("flightList").append(button);
+      $("reviewFlight").add(new Option(label, i));
+    });
+  }
+  selectFlight(0);
+}
+function selectFlight(index) {
+  selected = index;
+  focus.remove();
+  $("reviewFlight").selectedIndex = index;
+  Array.from($("flightList").children).forEach((button, i) =>
+    button.setAttribute("aria-pressed", String(i === selected)),
+  );
+  $("download").textContent = result.segments.length > 1 ? `Flight ${index + 1} KMZ` : "Download KMZ";
+  const flight = currentFlight();
+  renderSummary(flight);
+  chart(flight);
+  drawRoute(flight);
+}
+$("reviewFlight").onchange = () => selectFlight($("reviewFlight").selectedIndex);
 map.on("zoomend", () => {
-  if (result) drawRoute(result);
+  if (result) drawRoute(currentFlight());
 });
 function drawRoute(d) {
   lines.clearLayers();
@@ -364,8 +420,16 @@ function drawRoute(d) {
     +$("spacing").value /
     map.distance(map.getCenter(), map.unproject(map.project(map.getCenter()).add([1, 0])));
   const weight = Math.min(2.6, Math.max(1, gap / 3));
+  if (result) {
+    result.segments.forEach((flight, i) => {
+      if (i !== selected)
+        draw(flight.route.map((p) => latLng(p.xy)), { color: flightColor(i), weight, opacity: 0.65 });
+    });
+  }
+  const color = d.route ? flightColor(selected) : "#617489";
+  $("legend").querySelector("i").style.borderColor = color;
   draw(coords, { color: "white", weight: weight + 2, opacity: 0.85 });
-  draw(coords, { color: d.route ? "#007862" : "#617489", weight });
+  draw(coords, { color, weight });
   for (const i of d.legs) {
     const a = map.project(latLng(d.points[i])),
       b = map.project(latLng(d.points[i + 1]));
@@ -393,7 +457,7 @@ function drawRoute(d) {
           radius: gap < 10 ? 2 : 4,
           color: "white",
           weight: 1,
-          fillColor: extra ? "#c65107" : "#006957",
+          fillColor: extra ? "#c65107" : color,
           fillOpacity: 1,
           className: "smallWaypoint",
         })
@@ -407,6 +471,7 @@ function drawRoute(d) {
           }),
         });
     marker.addTo(lines);
+    if (!compact && !extra) marker.getElement().style.backgroundColor = color;
     if (d.route)
       marker.bindTooltip(
         `#${i} · ${extra ? "Terrain · " : ""}${p.height.toFixed(1)} m relative · ${p.agl.toFixed(1)} m AGL`,
@@ -431,10 +496,11 @@ function renderSummary(d) {
     .map(([label, v]) => `<div><dt>${label}</dt><dd>${v}</dd></div>`)
     .join("");
   status(
-    d.errors.join(" ") || `${d.route.length} waypoints · ±${d.maxError.toFixed(2)} m max modeled error`,
-    !!d.errors.length,
+    result.errors.join(" ") || `${d.route.length} waypoints · ±${d.maxError.toFixed(2)} m max modeled error`,
+    !!result.errors.length,
   );
   const info = [
+    ...d.errors,
     d.source,
     d.approachSummary,
     `Peak climb ${m.max_climb_mps.toFixed(2)} m/s · descent ${m.max_descent_mps.toFixed(2)} m/s. Time excludes takeoff, turns and return.`,
@@ -566,26 +632,57 @@ $("dem").onchange = async () => {
     if (v === uploadVersion) $("fileNote").textContent = e.message;
   }
 };
-function download(ext, data, type) {
+function missionName() {
+  return $("name").value.trim().replace(/[\\/:\x00-\x1f]/g, "_") || "survey";
+}
+function flightName() {
+  const count = result.segments.length;
+  const padded = (n) => String(n).padStart(Math.max(2, String(count).length), "0");
+  return count === 1 ? missionName() : `${missionName()} - ${padded(selected + 1)} of ${padded(count)}`;
+}
+function download(ext, data, type, name = missionName()) {
   const a = document.createElement("a");
   const url = URL.createObjectURL(new Blob([data], { type }));
   a.href = url;
-  a.download = ($("name").value.trim() || "survey") + "." + ext;
+  a.download = name + "." + ext;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 $("export").onclick = () => $("review").showModal();
 $("back").onclick = () => $("review").close();
 $("download").onclick = () => {
-  if (!result?.kmz) return;
+  const flight = currentFlight();
+  if (!flight.kmz) return;
   download(
     "kmz",
-    Uint8Array.from(atob(result.kmz), (c) => c.charCodeAt(0)),
+    Uint8Array.from(atob(flight.kmz), (c) => c.charCodeAt(0)),
     "application/vnd.google-earth.kmz",
+    flightName(),
   );
-  $("review").close();
+  if (result.segments.length === 1) $("review").close();
 };
-$("csv").onclick = () => download("csv", result.csv, "text/csv");
+$("downloadAll").onclick = async () => {
+  const version = revision;
+  const name = missionName();
+  $("downloadAll").disabled = true;
+  try {
+    const response = await fetch("/api/archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, files: result.segments.map((s) => s.kmz) }),
+    });
+    if (!response.ok) throw Error("Could not package flights. Check the mission name and retry.");
+    const data = await response.blob();
+    if (version !== revision) return;
+    download("zip", data, "application/zip", name);
+    $("review").close();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    $("downloadAll").disabled = false;
+  }
+};
+$("csv").onclick = () => download("csv", currentFlight().csv, "text/csv", flightName());
 $("save").onclick = () => {
   const { boundary, takeoff, ...settings } = inputs();
   settings.source = $("source").value;
@@ -617,7 +714,7 @@ $("project").onchange = async () => {
     const data = JSON.parse(await file.text());
     const feature = data.features.find((f) => f.geometry.type === "Polygon");
     const launch = data.features.find((f) => f.geometry.type === "Point").geometry.coordinates;
-    const props = feature.properties,
+    const props = { max_flight_minutes: 35, ...feature.properties },
       outer = feature.geometry.coordinates[0];
     const points = outer.slice(0, -1);
     if (
@@ -634,6 +731,7 @@ $("project").onchange = async () => {
           p[0] < 180 &&
           Math.abs(p[1]) <= 85,
       ) ||
+      props.max_flight_minutes <= 0 ||
       !names.every((k) => Number.isFinite(props[k])) ||
       !["copernicus", "configured", "upload"].includes(props.source)
     )

@@ -55,8 +55,16 @@
         <section id="flight">
           <h2>Flight settings</h2>
           <div id="primary"></div>
+          <label class="compact">Max flight time
+            <span class="box"><input id="max_flight_minutes" type="number" min="0" step="any" required value="35" />min</span>
+          </label>
+          <small>Includes approach and survey. Excludes climb, turns and return.</small>
           <details open>
             <summary>Passes &amp; terrain</summary>
+            <div class="pair" id="directions" role="group" aria-label="Survey path direction">
+              <button data-bearing="90">↔ East–West</button>
+              <button data-bearing="0">↕ North–South</button>
+            </div>
             <div id="advanced" class="pair"></div>
             <label
               >Elevation source<select id="source">
@@ -84,6 +92,10 @@
         </section>
         <section>
           <h2>Mission summary <button disabled id="csv">CSV ↓</button></h2>
+          <div id="flights" hidden>
+            <strong id="total"></strong>
+            <div id="flightList" role="group" aria-label="Select flight"></div>
+          </div>
           <p id="status" role="status">Draw a boundary to plan your first pass.</p>
           <dl id="metrics"></dl>
           <details id="checks" hidden>
@@ -125,12 +137,15 @@
     </main>
     <dialog id="review">
       <h2>Review DJI Fly mission</h2>
+      <label id="reviewFlights" hidden>Review flight<select id="reviewFlight"></select></label>
       <div id="reviewApproach" class="approachCard" hidden></div>
       <p>Aircraft profile 68/0 · Manual capture · No action at finish · Hover on signal loss</p>
       <div id="reviewText"></div>
       <label>Mission name<input id="name" value="survey" maxlength="80" /></label>
       <footer>
-        <button id="back">Back</button><button id="download" class="accent">Download KMZ</button>
+        <button id="back">Back</button>
+        <button id="download">Download KMZ</button>
+        <button id="downloadAll" class="accent" hidden>Download all (.zip)</button>
       </footer>
     </dialog>
   </body>

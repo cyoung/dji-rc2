@@ -1,11 +1,13 @@
 """Local-only interactive survey planning API and browser launcher."""
 
 import base64
+import io
 import itertools
 import math
 import os
 import shutil
 import webbrowser
+import zipfile
 from http.client import HTTPException as HTTPError
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +18,7 @@ import rasterio
 import uvicorn
 from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat
 from pyproj.exceptions import ProjError
@@ -25,7 +27,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config
 from .elevation import GEOD, Elevation
-from .mission_builder import TRANSITION_SPEED, build_mission
+from .flights import MAX_FLIGHTS, split_flights, travel_seconds
+from .mission_builder import build_mission
 from .profile import analyze
 from .survey import generate
 from .terrain import review, validate_limits
@@ -43,6 +46,7 @@ class Plan(BaseModel):
     bearing: float = Field(default=90, ge=0, le=360)
     agl: PositiveFloat = 50
     speed: PositiveFloat = 1.5
+    max_flight_minutes: PositiveFloat = 35
     pitch: float = Field(default=-90, ge=-90, le=0)
     tolerance: float = Field(default=3, ge=0.000001)
     source: str = "copernicus"
@@ -51,6 +55,11 @@ class Plan(BaseModel):
         return generate(
             self.boundary, self.takeoff, self.spacing, self.bearing, self.agl, self.speed
         )
+
+
+class Archive(BaseModel):
+    name: str = Field(min_length=1, max_length=80, pattern=r"^[^/\\:\x00-\x1f]+$")
+    files: list[str] = Field(min_length=2, max_length=MAX_FLIGHTS)
 
 
 def geometry(survey):
@@ -85,19 +94,50 @@ def approach_preview(p, limits):
 
 
 def corrected(plan, survey, dem, limits):
-    # Bound work before materializing high-resolution DEM samples.
+    flights = split_flights(survey, plan.takeoff, plan.speed, plan.max_flight_minutes * 60)
+    # Bound total work, including each fresh approach, before sampling the DEM.
     step = min(5, min(dem.resolution(*plan.takeoff)) / 2)
-    route = [plan.takeoff, *(wp.xy for wp in survey.points)]
-    distance = sum(GEOD.inv(*a, *b)[2] for a, b in itertools.pairwise(route))
+    distance = 0
+    for flight in flights:
+        route = [plan.takeoff, *(wp.xy for wp in flight.points)]
+        distance += sum(GEOD.inv(*a, *b)[2] for a, b in itertools.pairwise(route))
     if distance / step > 1_000_000:
         raise ValueError("Over one million terrain samples. Split the area or use a coarser DEM.")
+
+    segments = []
+    errors = []
+    for i, flight in enumerate(flights, 1):
+        try:
+            segment = correct_flight(plan, flight, dem, limits)
+        except ERRORS as exc:
+            raise ValueError(f"Flight {i}: {exc}") from exc
+        segments.append(segment)
+        errors.extend(f"Flight {i}: {error}" for error in segment["errors"])
+    if len(segments) == 1:
+        return dict(**segments[0], segments=segments)
+    if errors:
+        for segment in segments:
+            segment["kmz"] = None
+    return dict(
+        **geometry(survey),
+        segments=segments,
+        duration=sum(s["duration"] for s in segments),
+        distance=sum(s["distance"] for s in segments),
+        errors=errors,
+        kmz=None,
+    )
+
+
+def correct_flight(plan, survey, dem, limits):
     mission = build_mission(survey.points, plan.pitch)
     p = analyze(mission.points, dem, plan.takeoff, plan.agl, plan.tolerance)
     summary, warnings, errors = review(mission, p, dem, limits)
     metrics = p.metrics(mission.points)
     agls = [p.agl(s) for s in p.survey]
     approach = p.approach[-1][0]
-    duration = approach / TRANSITION_SPEED + p.survey[-1].distance / plan.speed
+    duration = travel_seconds(approach, p.survey[-1].distance, plan.speed)
+    if duration > plan.max_flight_minutes * 60:
+        errors.append("Estimated travel exceeds max flight time. Adjust the time limit.")
     # Limit chart payload only. Always include selected waypoints.
     stride = max(1, math.ceil(len(p.survey) / 2000))
     chart = [
@@ -195,6 +235,21 @@ def create_app(settings, directory):
                 return corrected(plan, survey, dem, limits)
         except ERRORS as exc:
             raise HTTPException(422, f"Terrain check failed. {exc}") from exc
+
+    @app.post("/api/archive")
+    def archive(bundle: Archive):
+        # Package the exact reviewed bytes, even if the project was renamed.
+        out = io.BytesIO()
+        count = len(bundle.files)
+        width = max(2, len(str(count)))
+        with zipfile.ZipFile(out, "w") as z:
+            for i, encoded in enumerate(bundle.files, 1):
+                try:
+                    data = base64.b64decode(encoded, validate=True)
+                except ValueError as exc:
+                    raise HTTPException(422, f"Invalid flight {i}") from exc
+                z.writestr(f"{bundle.name} - {i:0{width}} of {count:0{width}}.kmz", data)
+        return Response(out.getvalue(), media_type="application/zip")
 
     app.mount("/", StaticFiles(directory=WEB, html=True))
     return app
